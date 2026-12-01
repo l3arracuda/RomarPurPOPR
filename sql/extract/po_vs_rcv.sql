@@ -13,6 +13,9 @@
      - จับคู่ด้วย RCVH.PONO + RCVD.POSEQ = POD.DOCNO + POD.SEQ
        (ตรวจแล้ว orphan = 0 แถว)
      - 1899-12-30 คือวันที่ว่างของระบบเดิม ต้องแปลงเป็น NULL
+   - ยอดรับใช้ RcvQtyGross คือนับเฉพาะใบ PR1 ไม่หักใบส่งคืน PT1
+     เพราะ ERP เองก็นับแบบนี้ (qtyrcv ในรายงาน pcsr0511 = POC_POD.RCVQTY)
+     ต้องให้ตรงกับ etl/transform.py ไม่งั้นคำสั่ง verify จะฟ้องทุกบรรทัดที่มีการคืนของ
      - ห้ามครอบฟังก์ชันบนคอลัมน์ที่ใช้ join เด็ดขาด เครื่อง 2008 จะเลิกใช้ index
        แล้ว scan เต็มตาราง ทำให้ query ค้างเป็นสิบนาที (เคยเจอมาแล้ว)
    ============================================================ */
@@ -58,23 +61,23 @@ SELECT
     ISNULL(pd.PACKSIZE, 1)                  AS PackSize,
     pd.PRICE                                AS Price,
     pd.AMT                                  AS OrderAmt,
-    ISNULL(r.RcvQtyNet, 0)                  AS RcvQty,
-    ISNULL(r.RcvQtyNet, 0) * pd.PRICE       AS RcvAmt,
+    ISNULL(r.RcvQtyGross, 0)                  AS RcvQty,
+    ISNULL(r.RcvQtyGross, 0) * pd.PRICE       AS RcvAmt,
     ISNULL(r.RetQty, 0)                     AS RetQty,
-    CASE WHEN pd.QTY - ISNULL(r.RcvQtyNet, 0) > 0
-         THEN pd.QTY - ISNULL(r.RcvQtyNet, 0) ELSE 0 END          AS OpenQty,
-    CASE WHEN pd.QTY - ISNULL(r.RcvQtyNet, 0) > 0
-         THEN (pd.QTY - ISNULL(r.RcvQtyNet, 0)) * pd.PRICE ELSE 0 END AS OpenAmt,
+    CASE WHEN pd.QTY - ISNULL(r.RcvQtyGross, 0) > 0
+         THEN pd.QTY - ISNULL(r.RcvQtyGross, 0) ELSE 0 END          AS OpenQty,
+    CASE WHEN pd.QTY - ISNULL(r.RcvQtyGross, 0) > 0
+         THEN (pd.QTY - ISNULL(r.RcvQtyGross, 0)) * pd.PRICE ELSE 0 END AS OpenAmt,
     CASE WHEN pd.QTY = 0 THEN NULL
-         ELSE ISNULL(r.RcvQtyNet, 0) / pd.QTY END                 AS FillPct,
+         ELSE ISNULL(r.RcvQtyGross, 0) / pd.QTY END                 AS FillPct,
 
     /* ---- สถานะบรรทัด ---- */
     CASE
         WHEN ph.APPSTS = 'A'                                   THEN N'รออนุมัติ'
         WHEN ph.APPSTS IN ('C','T')                            THEN N'ยกเลิก'
-        WHEN ISNULL(r.RcvQtyNet, 0) <= 0                       THEN N'ยังไม่รับ'
-        WHEN ISNULL(r.RcvQtyNet, 0) > pd.QTY * (1 + @Tol)      THEN N'รับเกิน'
-        WHEN ISNULL(r.RcvQtyNet, 0) >= pd.QTY * (1 - @Tol)     THEN N'รับครบ'
+        WHEN ISNULL(r.RcvQtyGross, 0) <= 0                       THEN N'ยังไม่รับ'
+        WHEN ISNULL(r.RcvQtyGross, 0) > pd.QTY * (1 + @Tol)      THEN N'รับเกิน'
+        WHEN ISNULL(r.RcvQtyGross, 0) >= pd.QTY * (1 - @Tol)     THEN N'รับครบ'
         ELSE                                                        N'รับบางส่วน'
     END                                     AS LineStatus,
 
@@ -84,13 +87,13 @@ SELECT
     ISNULL(r.RcvDocCount, 0)                AS RcvDocCount,
     DATEDIFF(day, ph.DOCDAT, r.FirstRcvDat)                     AS LeadTimeDays,
     DATEDIFF(day, NULLIF(pd.ShipDat, '1899-12-30'), r.FirstRcvDat) AS DaysLate,
-    CASE WHEN ISNULL(r.RcvQtyNet, 0) < pd.QTY * (1 - @Tol)
+    CASE WHEN ISNULL(r.RcvQtyGross, 0) < pd.QTY * (1 - @Tol)
            AND NULLIF(pd.ShipDat, '1899-12-30') < GETDATE()
          THEN DATEDIFF(day, pd.ShipDat, GETDATE()) END          AS OverdueDays,
 
     /* ---- ธงตรวจสอบคุณภาพข้อมูล ---- */
     ISNULL(pd.RCVQTY, 0)                    AS ErpRcvQty,
-    CASE WHEN ABS(ISNULL(pd.RCVQTY,0) - ISNULL(r.RcvQtyNet,0)) >= 0.005
+    CASE WHEN ABS(ISNULL(pd.RCVQTY,0) - ISNULL(r.RcvQtyGross,0)) >= 0.005
          THEN 1 ELSE 0 END                  AS ErpRcvQtyMismatch
 
 FROM POC_POD pd
