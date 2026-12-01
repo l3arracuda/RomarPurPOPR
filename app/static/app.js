@@ -188,6 +188,9 @@ async function render() {
   $("#kindwrap").classList.toggle("hidden", TAB !== "open" && TAB !== "po");
   $("#sortwrap").classList.toggle("hidden", TAB !== "po");
   $("#openonlywrap").classList.toggle("hidden", TAB !== "po");
+  // หน้าภาพรวมยังกรองสามช่องนี้ไม่ได้ ซ่อนไว้ดีกว่าปล่อยให้กรอกแล้วไม่มีอะไรเกิดขึ้น
+  ["supwrap", "buywrap", "qwrap"].forEach(id =>
+    $("#" + id).classList.toggle("hidden", TAB === "overview"));
 
   if (TAB === "overview") {
     const [s, m] = await Promise.all([
@@ -321,14 +324,27 @@ async function boot() {
 
   let timer; $("#q").oninput = () => { clearTimeout(timer); timer = setTimeout(invalidate, 350); };
 
+  // ไฟล์ Excel ต้องได้ข้อมูลชุดเดียวกับที่ตาเห็นบนจอตอนกด จึงส่งตัวกรอง
+  // ทุกตัวที่หน้านั้นเปิดใช้อยู่ไปด้วย ตัวไหนที่หน้านั้นไม่ได้ใช้ก็ต้องถอดออก
   $("#btnExport").onclick = () => {
     const p = params();
-    if (TAB === "open" || TAB === "po") {
+    let url = "/api/export/r1";
+    if (TAB === "open") {
+      url = "/api/export/r2";
       p.set("kind", $("#kind").value);
-      if (TAB === "open") p.set("basis", $("#basis").value || "ship");
-      else { p.delete("date_from"); p.delete("date_to"); }
-      location.href = "/api/export/r2?" + p; }
-    else location.href = "/api/export/r1?" + p;
+      p.set("basis", $("#basis").value || "ship");
+      if ($("#overdue").checked) p.set("overdue_only", "true");
+    } else if (TAB === "po") {
+      url = "/api/export/r3";
+      p.set("kind", $("#kind").value);
+      p.set("sort", $("#sort").value);
+      if ($("#onlyopen").checked) p.set("only_open", "true");
+    } else if (TAB === "overview") {
+      // การ์ดสรุปหน้าภาพรวมคิดจากช่วงวันที่อย่างเดียว ไม่สนใจผู้ขาย/ผู้สั่งซื้อ/คำค้น
+      // ไฟล์จึงต้องไม่กรองด้วยเหมือนกัน ไม่งั้นตัวเลขในไฟล์จะไม่ตรงกับการ์ด
+      ["supplier", "buyer", "q"].forEach(k => p.delete(k));
+    }
+    location.href = url + "?" + p;
     toast("กำลังสร้างไฟล์ Excel…");
   };
 

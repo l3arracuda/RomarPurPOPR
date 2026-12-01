@@ -61,10 +61,16 @@ python -m venv .venv
 ออกรายงาน Excel:
 
 ```powershell
-.\.venv\Scripts\python -m etl report r1 --from 2026-09-01 --to 2026-10-03
-.\.venv\Scripts\python -m etl report r2
-.\.venv\Scripts\python -m etl report r2 --supplier S-38-0001
+.\.venv\Scripts\python -m app report r1 --from 2026-11-01 --to 2026-11-30
+.\.venv\Scripts\python -m app report r2 --from 2026-12-01 --to 2026-12-31
+.\.venv\Scripts\python -m app report r3 --from 2026-11-01 --to 2026-11-30 --only-open
 ```
+
+`r1` ใบรับเข้า · `r2` ค้างรับ · `r3` ใบสั่งซื้อ ตรงกับสามหน้าบนเว็บแอปทีละหน้า
+
+คำสั่งนี้อยู่ที่ `app` ไม่ใช่ `etl` เพราะไฟล์ Excel ต้องคัดข้อมูลด้วยคิวรีตัวเดียว
+กับที่หน้าเว็บใช้ (`app/queries.py`) ส่วน `etl` เป็นชั้นล่างกว่าจึงห้ามอ้างถึง `app`
+ตอนที่สองฝั่งเขียนคิวรีแยกกัน ตัวกรองบนจอหลายตัวหายไปจากไฟล์โดยไม่มีใครรู้
 
 ตรวจทานตัวเลขกับรายงาน `pcsr0511` ของ ERP:
 

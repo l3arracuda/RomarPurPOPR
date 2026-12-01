@@ -19,8 +19,8 @@ from fastapi import FastAPI, Query
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from etl import config, report, sync
-from . import queries
+from etl import config, sync
+from . import export, queries
 
 app = FastAPI(title="รายงานจัดซื้อ ROMAR", docs_url=None, redoc_url=None)
 STATIC = config.ROOT / "app" / "static"
@@ -143,17 +143,30 @@ def po_detail(pono: str = Query(...)):
     return queries.po_detail(pono)
 
 
+# ปลายทางของปุ่มดาวน์โหลด — ต้องรับตัวกรองครบชุดเดียวกับที่หน้าจอใช้
+# FastAPI ทิ้งพารามิเตอร์ที่ไม่ได้ประกาศไว้เงียบ ๆ ไม่ฟ้อง error ดังนั้นถ้าลืม
+# ประกาศตัวไหน ตัวกรองนั้นจะหายไปจากไฟล์โดยที่ผู้ใช้ไม่มีทางสังเกตเห็น
 @app.get("/api/export/r1")
-def export_r1(date_from: str = Query(...), date_to: str = Query(...)):
-    path = report.r1(date_from, date_to)
-    return _send(path)
+def export_r1(date_from: str = Query(...), date_to: str = Query(...),
+              supplier: str = "", buyer: str = "", q: str = ""):
+    return _send(export.r1(date_from, date_to, supplier, buyer, q))
 
 
 @app.get("/api/export/r2")
-def export_r2(supplier: str = "", buyer: str = "", kind: str = "ใบสั่งซื้อ",
+def export_r2(supplier: str = "", buyer: str = "", q: str = "",
+              overdue_only: bool = False, kind: str = "ใบสั่งซื้อ",
               date_from: str = "", date_to: str = "", basis: str = ""):
-    path = report.r2(None, supplier, buyer, kind, date_from, date_to, basis)
-    return _send(path)
+    return _send(export.r2(supplier, buyer, q, overdue_only, kind,
+                           date_from, date_to, basis))
+
+
+@app.get("/api/export/r3")
+def export_r3(date_from: str = Query(...), date_to: str = Query(...),
+              supplier: str = "", buyer: str = "", q: str = "",
+              sort: str = "lastrcv", only_open: bool = False,
+              kind: str = "ใบสั่งซื้อ"):
+    return _send(export.r3(date_from, date_to, supplier, buyer, q,
+                           sort, only_open, kind))
 
 
 def _send(path):

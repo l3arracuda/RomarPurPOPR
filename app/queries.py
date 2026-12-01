@@ -77,7 +77,13 @@ def monthly(months: int = 12) -> list[dict]:
     } for k in keys]
 
 
-def receipts(date_from, date_to, supplier="", buyer="", q="", limit=5000) -> list[dict]:
+def receipts(date_from, date_to, supplier="", buyer="", q="",
+             limit: int | None = 5000) -> list[dict]:
+    """ใบรับเข้าระดับ 'บรรทัด' — ตัวเดียวกับที่ไฟล์ Excel ใช้
+
+    เรียงเหมือน rcv_docs บนจอ แล้วค่อยไล่ตามลำดับบรรทัดในใบ
+    limit = None คือไม่จำกัด ใช้ตอนออกไฟล์ซึ่งต้องได้ครบทุกบรรทัด
+    """
     eng = warehouse.engine()
     p = _range(date_from, date_to)
     # fact_rcv_line ไม่มีคอลัมน์ Buyer จึงกรองผู้สั่งซื้อผ่านใบ PO
@@ -85,10 +91,11 @@ def receipts(date_from, date_to, supplier="", buyer="", q="", limit=5000) -> lis
     if buyer:
         where += " AND PoNo IN (SELECT PoNo FROM fact_po_line WHERE Buyer = :buy)"
         fp["buy"] = buyer
+    cap = "" if limit is None else f" LIMIT {int(limit)}"
     return warehouse.read(eng, f"""
         SELECT * FROM fact_rcv_line
         WHERE RcvDat >= :a AND RcvDat < :b {where}
-        ORDER BY RcvDat DESC, RcvNo, RcvSeq LIMIT {int(limit)}""", {**p, **fp})
+        ORDER BY RcvDat DESC, RcvNo DESC, CAST(RcvSeq AS INTEGER){cap}""", {**p, **fp})
 
 
 # เกณฑ์วันที่ของหน้าค้างรับ ว่าจะนับ "อยู่ในช่วง" จากวันไหน
@@ -99,21 +106,21 @@ OPEN_BASIS = {
 
 
 def _open_where(supplier, buyer, q, overdue_only, kind,
-                date_from, date_to, basis) -> tuple[str, dict]:
-    """ประกอบเงื่อนไขของหน้าค้างรับ ใช้ร่วมกันทั้งตารางและการ์ดสรุป
+                date_from, date_to, basis, prefix: str = "") -> tuple[str, dict]:
+    """ประกอบเงื่อนไขของหน้าค้างรับ ใช้ร่วมกันทั้งตาราง การ์ดสรุป และไฟล์ Excel
 
     ต้องเป็นตัวเดียวกัน ไม่งั้นตัวเลขบนการ์ดกับในตารางจะไม่ตรงกัน
     ซึ่งเป็นอาการที่ทำให้ผู้ใช้เลิกเชื่อรายงานทั้งหน้า
     """
-    where, fp = _filters(supplier, buyer, q)
+    where, fp = _filters(supplier, buyer, q, prefix)
     if kind:
-        where += " AND DocKind = :kind"
+        where += f" AND {prefix}DocKind = :kind"
         fp["kind"] = kind
     if overdue_only:
-        where += " AND OverdueDays > 0"
+        where += f" AND {prefix}OverdueDays > 0"
     col = OPEN_BASIS.get(basis)
     if col and date_from and date_to:
-        where += f" AND {col} >= :a AND {col} < :b"
+        where += f" AND {prefix}{col} >= :a AND {prefix}{col} < :b"
         fp.update(_range(date_from, date_to))
     return where, fp
 
@@ -169,6 +176,25 @@ def open_docs(supplier="", buyer="", q="", overdue_only=False,
         ORDER BY MIN(ShipDat), PoNo LIMIT {int(limit)}""", fp)
 
 
+def open_lines(supplier="", buyer="", q="", overdue_only=False,
+               kind="ใบสั่งซื้อ", date_from="", date_to="", basis="") -> list[dict]:
+    """บรรทัดที่ค้างรับชุดเดียวกับตารางบนจอ สำหรับไฟล์ Excel
+
+    join กับคิวรีระดับใบเพื่อให้เรียงตามกำหนดส่งของ 'ใบ' เหมือนบนจอ
+    ไม่ใช่ตามกำหนดส่งของแต่ละบรรทัด ซึ่งจะทำให้บรรทัดในใบเดียวกันกระจัดกระจาย
+    """
+    where, fp = _open_where(supplier, buyer, q, overdue_only, kind,
+                            date_from, date_to, basis, prefix="l.")
+    inner_where, _ = _open_where(supplier, buyer, q, overdue_only, kind,
+                                 date_from, date_to, basis)
+    return warehouse.read(warehouse.engine(), f"""
+        SELECT l.* FROM fact_po_line l
+        JOIN (SELECT PoNo, MIN(ShipDat) ShipDat FROM fact_po_line
+              WHERE IsOpen = 1 {inner_where} GROUP BY PoNo) d ON d.PoNo = l.PoNo
+        WHERE l.IsOpen = 1 {where}
+        ORDER BY d.ShipDat, l.PoNo, CAST(l.PoSeq AS INTEGER)""", fp)
+
+
 def open_total(kind="ใบสั่งซื้อ") -> dict:
     """ยอดค้างทั้งระบบ ไม่กรองอะไรเลย ใช้เทียบให้เห็นว่ากรองแล้วเหลือสัดส่วนเท่าไหร่"""
     w, fp = ("", {})
@@ -215,29 +241,42 @@ def data_range() -> dict:
 
 
 # เรียงลำดับที่เลือกได้จากหน้าเว็บ — จำกัดไว้เป็นรายการตายตัว ไม่รับค่าดิบจากผู้ใช้
+# เก็บเป็นคู่ (คอลัมน์, ทิศทาง) ไม่ใช่สตริงสำเร็จรูป เพราะไฟล์ Excel ต้องเติม
+# คำนำหน้าตาราง (d.) ตอน join เข้ากับรายการระดับใบ จะได้เรียงเหมือนบนจอเป๊ะ
 PO_SORTS = {
-    "lastrcv": "LastRcvDat DESC NULLS LAST, PoDat DESC",
-    "podat": "PoDat DESC, PoNo DESC",
-    "ship": "ShipDat, PoNo",
-    "openamt": "OpenAmt DESC",
+    "lastrcv": [("LastRcvDat", "DESC NULLS LAST"), ("PoDat", "DESC")],
+    "podat": [("PoDat", "DESC"), ("PoNo", "DESC")],
+    "ship": [("ShipDat", ""), ("PoNo", "")],
+    "openamt": [("OpenAmt", "DESC")],
 }
 
 
-def po_docs(date_from, date_to, supplier="", buyer="", q="",
-            sort="lastrcv", only_open=False, kind="ใบสั่งซื้อ", limit=5000) -> list[dict]:
-    """รายการสั่งซื้อระดับ 'ใบ' สำหรับตารางหลักของหน้าสั่งซื้อ"""
-    eng = warehouse.engine()
+def _po_order(sort: str, prefix: str = "") -> str:
+    out = []
+    for col, direction in PO_SORTS.get(sort) or PO_SORTS["lastrcv"]:
+        # SQLite รองรับ NULLS LAST แต่ SQL Server ไม่รองรับ จึงเลี่ยงด้วยคอลัมน์ช่วย
+        if direction == "DESC NULLS LAST":
+            out.append(f"CASE WHEN {prefix}{col} IS NULL THEN 1 ELSE 0 END")
+            out.append(f"{prefix}{col} DESC")
+        else:
+            out.append(f"{prefix}{col} {direction}".strip())
+    return ", ".join(out)
+
+
+def _po_docs_sql(date_from, date_to, supplier, buyer, q,
+                 only_open, kind, prefix: str = "") -> tuple[str, dict, str]:
+    """คิวรีระดับ 'ใบสั่งซื้อ' ตัวเดียวที่ทั้งตารางบนจอและไฟล์ Excel ใช้ร่วมกัน
+
+    คืนค่า (sql, params, where ของระดับบรรทัด) เพื่อให้ตัวเรียกเอา where
+    ไปใช้ซ้ำกับตารางบรรทัดได้ โดยไม่ต้องเขียนเงื่อนไขซ้ำให้มีโอกาสเพี้ยนจากกัน
+    """
     p = _range(date_from, date_to)
-    where, fp = _filters(supplier, buyer, q)
+    where, fp = _filters(supplier, buyer, q, prefix)
     if kind:
-        where += " AND DocKind = :kind"
+        where += f" AND {prefix}DocKind = :kind"
         fp["kind"] = kind
-    order = PO_SORTS.get(sort, PO_SORTS["lastrcv"])
-    # SQLite รองรับ NULLS LAST แต่ SQL Server ไม่รองรับ จึงเลี่ยงด้วยคอลัมน์ช่วย
-    order = order.replace("LastRcvDat DESC NULLS LAST",
-                          "CASE WHEN LastRcvDat IS NULL THEN 1 ELSE 0 END, LastRcvDat DESC")
     having = " HAVING SUM(IsOpen) > 0" if only_open else ""
-    return warehouse.read(eng, f"""
+    sql = f"""
         SELECT PoNo, DocKind, MIN(PoDat) PoDat, MIN(Buyer) Buyer,
                MIN(SupCd) SupCd, MIN(SupNam) SupNam,
                COUNT(*) Lines, SUM(OrderAmt) OrderAmt, SUM(RcvAmt) RcvAmt,
@@ -247,8 +286,35 @@ def po_docs(date_from, date_to, supplier="", buyer="", q="",
                CASE WHEN SUM(IsOpen) > 0 THEN 'ค้างรับ' ELSE 'ปิด' END ErpStatus
         FROM fact_po_line
         WHERE PoDat >= :a AND PoDat < :b {where}
-        GROUP BY PoNo, DocKind {having}
-        ORDER BY {order} LIMIT {int(limit)}""", {**p, **fp})
+        GROUP BY PoNo, DocKind {having}"""
+    return sql, {**p, **fp}, where
+
+
+def po_docs(date_from, date_to, supplier="", buyer="", q="",
+            sort="lastrcv", only_open=False, kind="ใบสั่งซื้อ", limit=5000) -> list[dict]:
+    """รายการสั่งซื้อระดับ 'ใบ' สำหรับตารางหลักของหน้าสั่งซื้อ"""
+    sql, fp, _ = _po_docs_sql(date_from, date_to, supplier, buyer, q, only_open, kind)
+    return warehouse.read(warehouse.engine(),
+                          f"{sql} ORDER BY {_po_order(sort)} LIMIT {int(limit)}", fp)
+
+
+def po_lines(date_from, date_to, supplier="", buyer="", q="",
+             sort="lastrcv", only_open=False, kind="ใบสั่งซื้อ") -> list[dict]:
+    """บรรทัดสินค้าของใบสั่งซื้อชุดเดียวกับที่ตารางบนจอแสดง สำหรับไฟล์ Excel
+
+    ใช้คิวรีระดับใบตัวเดิมมา join เพื่อการันตีว่าได้ใบชุดเดียวกันและเรียง
+    ลำดับเหมือนกัน ต่างกันแค่ไฟล์กางรายละเอียดถึงระดับบรรทัด
+    """
+    # เรียกสองรอบ: รอบแรกเอา where ที่เติม l. ไว้ใช้กับตารางบรรทัด
+    # รอบสองเอา sql ดิบ ๆ ไว้เป็นตารางย่อยของใบ (ข้างในไม่มี alias จึงห้ามเติมคำนำหน้า)
+    _, fp, where = _po_docs_sql(date_from, date_to, supplier, buyer, q,
+                                only_open, kind, prefix="l.")
+    inner = _po_docs_sql(date_from, date_to, supplier, buyer, q, only_open, kind)[0]
+    return warehouse.read(warehouse.engine(), f"""
+        SELECT l.* FROM fact_po_line l
+        JOIN ({inner}) d ON d.PoNo = l.PoNo AND d.DocKind = l.DocKind
+        WHERE l.PoDat >= :a AND l.PoDat < :b {where}
+        ORDER BY {_po_order(sort, "d.")}, l.PoNo, CAST(l.PoSeq AS INTEGER)""", fp)
 
 
 def po_detail(pono: str) -> dict:
