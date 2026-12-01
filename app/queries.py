@@ -91,12 +91,24 @@ def receipts(date_from, date_to, supplier="", buyer="", q="", limit=5000) -> lis
         ORDER BY RcvDat DESC, RcvNo, RcvSeq LIMIT {int(limit)}""", {**p, **fp})
 
 
+# เกณฑ์วันที่ของหน้าค้างรับ ว่าจะนับ "อยู่ในช่วง" จากวันไหน
+OPEN_BASIS = {
+    "ship": "ShipDat",   # กำหนดส่ง — ของที่นัดส่งในช่วงนี้แต่ยังไม่มา
+    "po": "PoDat",       # วันที่เปิดใบสั่งซื้อ
+}
+
+
 def open_docs(supplier="", buyer="", q="", overdue_only=False,
-              kind="ใบสั่งซื้อ", limit=5000) -> list[dict]:
+              kind="ใบสั่งซื้อ", date_from="", date_to="", basis="",
+              limit=5000) -> list[dict]:
     """ของค้างรับ สรุปเป็นระดับ 'ใบสั่งซื้อ'
 
     นับเฉพาะบรรทัดที่ยังค้างจริง (IsOpen = 1) ดังนั้นมูลค่าและจำนวนรายการ
     ที่เห็นคือยอดค้างล้วน ๆ ไม่ปนบรรทัดที่ปิดไปแล้วในใบเดียวกัน
+
+    basis ว่างไว้ = ไม่กรองวันที่ คือดูยอดค้างทั้งระบบ ณ ปัจจุบัน
+    ของค้างไม่มี "วันที่ของตัวมันเอง" จึงต้องเลือกว่าจะวัดจากกำหนดส่ง
+    หรือจากวันที่เปิดใบสั่งซื้อ สองอย่างนี้ให้คำตอบคนละชุดกัน
     """
     eng = warehouse.engine()
     where, fp = _filters(supplier, buyer, q)
@@ -105,6 +117,11 @@ def open_docs(supplier="", buyer="", q="", overdue_only=False,
         fp["kind"] = kind
     if overdue_only:
         where += " AND OverdueDays > 0"
+    col = OPEN_BASIS.get(basis)
+    if col and date_from and date_to:
+        p = _range(date_from, date_to)
+        where += f" AND {col} >= :a AND {col} < :b"
+        fp.update(p)
     return warehouse.read(eng, f"""
         SELECT PoNo, MIN(DocKind) DocKind, MIN(PoDat) PoDat, MIN(Buyer) Buyer,
                MIN(SupCd) SupCd, MIN(SupNam) SupNam,
@@ -114,6 +131,16 @@ def open_docs(supplier="", buyer="", q="", overdue_only=False,
         FROM fact_po_line WHERE IsOpen = 1 {where}
         GROUP BY PoNo
         ORDER BY MIN(ShipDat), PoNo LIMIT {int(limit)}""", fp)
+
+
+def open_total(kind="ใบสั่งซื้อ") -> dict:
+    """ยอดค้างทั้งระบบ ไม่กรองอะไรเลย ใช้เทียบให้เห็นว่ากรองแล้วเหลือสัดส่วนเท่าไหร่"""
+    w, fp = ("", {})
+    if kind:
+        w, fp = " AND DocKind = :kind", {"kind": kind}
+    return warehouse.read(warehouse.engine(), f"""
+        SELECT COUNT(*) Lines, SUM(OpenAmt) Amt, COUNT(DISTINCT PoNo) Docs
+        FROM fact_po_line WHERE IsOpen = 1 {w}""", fp)[0]
 
 
 def suppliers() -> list[dict]:

@@ -108,8 +108,13 @@ def receipts(date_from: str = Query(...), date_to: str = Query(...),
 
 @app.get("/api/open")
 def open_po(supplier: str = "", buyer: str = "", q: str = "",
-            overdue_only: bool = False, kind: str = "ใบสั่งซื้อ"):
-    return queries.open_docs(supplier, buyer, q, overdue_only, kind)
+            overdue_only: bool = False, kind: str = "ใบสั่งซื้อ",
+            date_from: str = "", date_to: str = "", basis: str = ""):
+    return {
+        "rows": queries.open_docs(supplier, buyer, q, overdue_only, kind,
+                                  date_from, date_to, basis),
+        "total": queries.open_total(kind),
+    }
 
 
 @app.get("/api/receipts/docs")
@@ -143,8 +148,9 @@ def export_r1(date_from: str = Query(...), date_to: str = Query(...)):
 
 
 @app.get("/api/export/r2")
-def export_r2(supplier: str = "", buyer: str = "", kind: str = "ใบสั่งซื้อ"):
-    path = report.r2(None, supplier, buyer, kind)
+def export_r2(supplier: str = "", buyer: str = "", kind: str = "ใบสั่งซื้อ",
+              date_from: str = "", date_to: str = "", basis: str = ""):
+    path = report.r2(None, supplier, buyer, kind, date_from, date_to, basis)
     return _send(path)
 
 

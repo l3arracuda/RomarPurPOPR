@@ -88,6 +88,7 @@ function goTab(tab, from, to, opts = {}) {
     document.querySelectorAll(".chip").forEach(c => c.classList.remove("on"));
   }
   if (opts.overdueOnly !== undefined) $("#overdue").checked = opts.overdueOnly;
+  if (opts.basis !== undefined) $("#basis").value = opts.basis;
   if (opts.sort) $("#sort").value = opts.sort;
 
   document.querySelectorAll(".tab").forEach(t => {
@@ -121,9 +122,9 @@ function kpis(s) {
       "", () => goTab("receipts", from, to));
   // ของค้างรับคิด ณ ปัจจุบันเสมอ ไม่ขึ้นกับช่วงวันที่ จึงไม่ส่งวันที่ไปด้วย
   add("ค้างรับทั้งหมด", baht(s.open.amt), `${int(s.open.lines)} บรรทัด (ณ ปัจจุบัน)`,
-      "", () => goTab("open", null, null, { overdueOnly: false }));
+      "", () => goTab("open", null, null, { overdueOnly: false, basis: "" }));
   add("ค้างเกินกำหนด", baht(s.open.od_amt), `${int(s.open.od_lines)} บรรทัด`, "bad",
-      () => goTab("open", null, null, { overdueOnly: true }));
+      () => goTab("open", null, null, { overdueOnly: true, basis: "" }));
   add("ส่งตรงเวลา",
       s.ontime_pct == null ? "—" : (s.ontime_pct * 100).toFixed(1) + "%",
       `จากใบรับ ${int(s.ontime_n)} บรรทัดในช่วง`,
@@ -180,6 +181,7 @@ async function render() {
   document.querySelectorAll(".pane").forEach(p => p.classList.add("hidden"));
   $("#" + TAB).classList.remove("hidden");
   $("#odwrap").classList.toggle("hidden", TAB !== "open");
+  $("#basiswrap").classList.toggle("hidden", TAB !== "open");
   $("#kindwrap").classList.toggle("hidden", TAB !== "open" && TAB !== "po");
   $("#sortwrap").classList.toggle("hidden", TAB !== "po");
   $("#openonlywrap").classList.toggle("hidden", TAB !== "po");
@@ -212,16 +214,25 @@ async function render() {
       + ` · ใบส่งคืนแสดงเป็นจำนวนติดลบ · คลิกที่เลขที่ใบรับเพื่อดูรายการสินค้า`;
     tableExpandable($("#tblRcv"), RCV_DOC_COLS, rows, "receipts", drillRcv);
   } else {
-    const p = params(); p.delete("date_from"); p.delete("date_to");
+    const p = params();
+    const basis = $("#basis").value;
+    p.set("basis", basis);
+    if (!basis) { p.delete("date_from"); p.delete("date_to"); }
     if ($("#overdue").checked) p.set("overdue_only", "true");
     p.set("kind", $("#kind").value);
-    const rows = CACHE.open || (CACHE.open = await fetch("/api/open?" + p).then(r => r.json()));
+    const res = CACHE.open || (CACHE.open = await fetch("/api/open?" + p).then(r => r.json()));
+    const rows = res.rows, total = res.total;
     const amt = rows.reduce((a, r) => a + Number(r.OpenAmt || 0), 0);
     const lines = rows.reduce((a, r) => a + Number(r.OpenLines || 0), 0);
+    const label = { ship: "กำหนดส่ง", po: "วันที่ใบสั่งซื้อ" }[basis];
+    // แสดงยอดทั้งระบบคู่กันเสมอ กันเข้าใจผิดว่าตัวเลขที่กรองคือของค้างทั้งหมด
+    const scope = basis
+      ? `กรองตาม${label} ${$("#dfrom").value} ถึง ${$("#dto").value}`
+        + ` · ทั้งระบบมี ${int(total.Docs)} ใบ ${int(total.Lines)} บรรทัด ${baht(total.Amt)}`
+      : "ยอดค้างทั้งระบบ ณ ปัจจุบัน ไม่กรองช่วงวันที่";
     $("#openmeta").textContent =
       `${int(rows.length)} ใบสั่งซื้อ · ${int(lines)} บรรทัดที่ยังค้าง · มูลค่าค้างรวม ${baht(amt)}`
-      + ` · แถวแดงคือเกินกำหนดส่ง · ของค้างคิด ณ ปัจจุบัน ไม่ขึ้นกับช่วงวันที่ด้านบน`
-      + ` · คลิกที่เลขที่ PO เพื่อดูรายการและใบรับเข้า`;
+      + ` · ${scope} · แถวแดงคือเกินกำหนดส่ง · คลิกที่เลขที่ PO เพื่อดูรายการและใบรับเข้า`;
     tableExpandable($("#tblOpen"), OPEN_COLS, rows, "open", drillPo);
   }
 }
@@ -301,14 +312,17 @@ async function boot() {
     document.querySelectorAll(".chip").forEach(x => x.classList.remove("on"));
     c.classList.add("on"); preset(c.dataset.preset); invalidate();
   });
-  ["dfrom", "dto", "supplier", "buyer", "overdue", "kind", "sort", "onlyopen"].forEach(id => $("#" + id).onchange = invalidate);
+  ["dfrom", "dto", "supplier", "buyer", "overdue", "kind", "sort", "onlyopen", "basis"].forEach(id => $("#" + id).onchange = invalidate);
 
   let timer; $("#q").oninput = () => { clearTimeout(timer); timer = setTimeout(invalidate, 350); };
 
   $("#btnExport").onclick = () => {
     const p = params();
-    if (TAB === "open" || TAB === "po") { p.delete("date_from"); p.delete("date_to");
+    if (TAB === "open" || TAB === "po") {
       p.set("kind", $("#kind").value);
+      const b = TAB === "open" ? $("#basis").value : "";
+      p.set("basis", b);
+      if (!b) { p.delete("date_from"); p.delete("date_to"); }
       location.href = "/api/export/r2?" + p; }
     else location.href = "/api/export/r1?" + p;
     toast("กำลังสร้างไฟล์ Excel…");

@@ -126,12 +126,25 @@ def r1(date_from: str, date_to: str, out: str | None = None) -> Path:
     return path
 
 
+# ต้องตรงกับ app/queries.OPEN_BASIS
+_OPEN_BASIS = {"ship": "ShipDat", "po": "PoDat"}
+_BASIS_LABEL = {"ship": "กำหนดส่ง", "po": "วันที่ใบสั่งซื้อ"}
+
+
 def r2(out: str | None = None, supplier: str = "", buyer: str = "",
-       kind: str = "ใบสั่งซื้อ") -> Path:
-    """R2 — ค้างรับ (Open PO)"""
+       kind: str = "ใบสั่งซื้อ", date_from: str = "", date_to: str = "",
+       basis: str = "") -> Path:
+    """R2 — ค้างรับ (Open PO)
+
+    basis ว่างไว้ = ไม่กรองวันที่ ได้ยอดค้างทั้งระบบ ณ ปัจจุบัน
+    """
     eng = warehouse.engine()
     where = ["IsOpen = 1"]
     params: dict = {}
+    col = _OPEN_BASIS.get(basis)
+    if col and date_from and date_to:
+        where.append(f"{col} >= :a AND {col} < :b")
+        params.update(_range_params(date_from, date_to))
     if kind:
         where.append("DocKind = :k")
         params["k"] = kind
@@ -151,7 +164,9 @@ def r2(out: str | None = None, supplier: str = "", buyer: str = "",
     wb = xlsxwriter.Workbook(path, {"default_date_format": "dd/mm/yyyy"})
     total = sum(float(r["OpenAmt"] or 0) for r in rows)
     overdue = [r for r in rows if (r["OverdueDays"] or 0) > 0]
-    note = (f"รายงานของค้างรับ ณ {dt.datetime.now():%d/%m/%Y %H:%M}   "
+    scope = (f"กรองตาม{_BASIS_LABEL[basis]} {date_from} ถึง {date_to}"
+             if col and date_from and date_to else "ยอดค้างทั้งระบบ ไม่กรองช่วงวันที่")
+    note = (f"รายงานของค้างรับ ณ {dt.datetime.now():%d/%m/%Y %H:%M}   | {scope} "
             f"| ค้างรวม {total:,.2f} บาท | เกินกำหนด {len(overdue):,} บรรทัด "
             f"มูลค่า {sum(float(r['OpenAmt'] or 0) for r in overdue):,.2f} บาท "
             f"| ข้อมูลเริ่มปี 2024 (ปี 2021-2023 สูญหายจากไวรัส)")
@@ -173,3 +188,7 @@ def r2(out: str | None = None, supplier: str = "", buyer: str = "",
 
 def _plus_day(d: str) -> str:
     return (dt.date.fromisoformat(d) + dt.timedelta(days=1)).isoformat()
+
+
+def _range_params(a: str, b: str) -> dict:
+    return {"a": a, "b": _plus_day(b)}

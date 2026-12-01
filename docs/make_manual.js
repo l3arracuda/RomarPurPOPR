@@ -263,14 +263,14 @@ notes(s, 8.7, 1.7, [
 /* ---------- 9. หน้าค้างรับ ---------- */
 s = pres.addSlide({ masterName: "SHOT", sectionTitle: "ทีละหน้า" });
 s.addText("หน้าค้างรับ", { placeholder: "title" });
-s.addText("ของที่สั่งแล้วยังไม่ได้รับ  เรียงตามกำหนดส่ง ใบที่ต้องตามก่อนอยู่บนสุด",
+s.addText("ของที่สั่งแล้วยังไม่ได้รับ  เลือกดูทั้งระบบหรือเจาะเป็นช่วงเวลาก็ได้",
   { placeholder: "body" });
 shot(s, "04-open.jpg");
-notes(s, 8.7, 1.7, [
-  { n: "1", head: "ไม่ขึ้นกับช่วงวันที่", body: "ยอดค้างคิด ณ ปัจจุบันเสมอ เปลี่ยนวันที่ด้านบนแล้วตัวเลขไม่เปลี่ยน", h: 1.5 },
-  { n: "2", head: "แถวสีแดง", body: "เลยกำหนดส่งแล้ว ดูคอลัมน์ เกินกำหนด(วัน) ว่าช้ามากี่วัน", color: C.accent3, h: 1.3 },
-  { n: "3", head: "เฉพาะที่เกินกำหนด", body: "ติ๊กช่องนี้เพื่อดูเฉพาะใบที่ต้องรีบตาม", h: 1.1 },
-  { n: "4", head: "คลิกเลขที่ PO", body: "ดูรายการและใบรับเข้าที่ผ่านมา ก่อนโทรตามผู้ขาย", h: 1.1 },
+notes(s, 8.7, 1.65, [
+  { n: "1", head: "ตั้งต้นที่ค้างทั้งระบบ", body: "ช่อง \"ช่วงวันที่นับจาก\" ตั้งไว้ที่ ไม่กรอง จึงเห็นของค้างทั้งหมด ณ ปัจจุบัน", h: 1.35 },
+  { n: "2", head: "อยากดูเป็นช่วงเวลา", body: "เลือก กำหนดส่ง เพื่อดูของที่นัดส่งในช่วงนั้นแต่ยังไม่มา หรือเลือก วันที่ใบสั่งซื้อ เพื่อดูตามรอบที่เปิด PO", h: 1.6 },
+  { n: "3", head: "บรรทัดบนสุดบอกเสมอ", body: "ว่ากรองแล้วเหลือเท่าไหร่ จากทั้งระบบเท่าไหร่", h: 1.0 },
+  { n: "4", head: "แถวสีแดง", body: "เลยกำหนดส่งแล้ว ดูคอลัมน์ เกินกำหนด(วัน) ว่าช้ามากี่วัน", color: C.accent3, h: 1.1 },
 ]);
 
 /* ---------- 10. เข้าใจตัวเลขให้ถูก ---------- */
@@ -334,12 +334,6 @@ s.addText("มีปัญหาหรืออยากให้เพิ่ม
   fontSize: 13, color: C.accent2, isTextBox: true, margin: 0 });
 
 /* ---------- เขียนไฟล์ ---------- */
-const { applyTheme } = require(path.join(
-  "C:", "Users", "gumpanart", "AppData", "Roaming", "Claude",
-  "local-agent-mode-sessions", "skills-plugin",
-  "7db9f084-ee25-4d7d-b431-0a3c32b8df03", "8c48a7f8-4ebf-4e05-b7c0-e6708ad702e4",
-  "skills", "pptx", "scripts", "apply_theme.js"));
-
 /** เขียนฟอนต์ complex script ลงธีม
  *  pptxgenjs ตั้งได้แค่ <a:latin> ส่วนอักษรไทยใช้ช่อง <a:cs> คนละช่องกัน
  *  ถ้าไม่ใส่ PowerPoint จะตกไปใช้ฟอนต์ไทยเริ่มต้น ซึ่งคนละหน้าตากับที่ออกแบบไว้
@@ -348,12 +342,45 @@ async function setThaiFont(file, face) {
   const JSZip = require("jszip");
   const fs = require("fs");
   const zip = await JSZip.loadAsync(fs.readFileSync(file));
-  const name = Object.keys(zip.files).find((f) => f.startsWith("ppt/theme/") && f.endsWith(".xml"));
+  const name = Object.keys(zip.files)
+    .find((f) => f.startsWith("ppt/theme/") && f.endsWith(".xml"));
   let xml = await zip.file(name).async("string");
   const before = xml;
   xml = xml.split('<a:cs typeface=""/>').join(`<a:cs typeface="${face}"/>`);
   if (xml === before) throw new Error("ไม่พบช่อง cs ที่ว่างในธีม");
   zip.file(name, xml);
+  fs.writeFileSync(file, await zip.generateAsync({ type: "nodebuffer" }));
+}
+
+/** เขียนชุดสีและชื่อธีมลงไฟล์
+ *
+ *  pptxgenjs เขียนธีมสีของ Office มาให้เสมอ ถ้าไม่ทับ scheme color ทุกตัว
+ *  ที่ใช้ในสไลด์จะกลายเป็นสีมาตรฐานของ Office ไม่ใช่สีที่ออกแบบไว้
+ *
+ *  เดิมเรียกสคริปต์ของ skill แต่ path ของ skill เปลี่ยนทุก session
+ *  ทำให้สร้างคู่มือใหม่ไม่ได้เมื่อข้ามวัน จึงเขียนเองให้จบในไฟล์นี้
+ */
+async function applyTheme(file, theme) {
+  const JSZip = require("jszip");
+  const fs = require("fs");
+  const esc = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const order = ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3",
+                 "accent4", "accent5", "accent6", "hlink", "folHlink"];
+  const slots = order.map((k) => {
+    const hex = theme.colors[k];
+    if (!hex) throw new Error(`ธีมขาดสี ${k}`);
+    return `<a:${k}><a:srgbClr val="${hex.toUpperCase()}"/></a:${k}>`;
+  }).join("");
+
+  const zip = await JSZip.loadAsync(fs.readFileSync(file));
+  const name = Object.keys(zip.files)
+    .find((f) => f.startsWith("ppt/theme/") && f.endsWith(".xml"));
+  let xml = await zip.file(name).async("string");
+  const next = xml.replace(/<a:clrScheme[\s\S]*?<\/a:clrScheme>/,
+    `<a:clrScheme name="${esc(theme.name)}">${slots}</a:clrScheme>`);
+  if (next === xml) throw new Error("ไม่พบ clrScheme ในธีม");
+  zip.file(name, next);
   fs.writeFileSync(file, await zip.generateAsync({ type: "nodebuffer" }));
 }
 
