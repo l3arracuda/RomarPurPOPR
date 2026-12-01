@@ -98,18 +98,8 @@ OPEN_BASIS = {
 }
 
 
-AGING = [
-    ("notdue", "ยังไม่ถึงกำหนด", "(OverdueDays IS NULL OR OverdueDays <= 0)"),
-    ("d1_7",   "เกิน 1-7 วัน",   "OverdueDays BETWEEN 1 AND 7"),
-    ("d8_30",  "เกิน 8-30 วัน",  "OverdueDays BETWEEN 8 AND 30"),
-    ("d31_60", "เกิน 31-60 วัน", "OverdueDays BETWEEN 31 AND 60"),
-    ("d60up",  "เกิน 60 วัน",    "OverdueDays > 60"),
-]
-_AGING_SQL = {k: cond for k, _, cond in AGING}
-
-
-def _open_where(supplier, buyer, q, overdue_only, kind, date_from, date_to,
-                basis, aging="") -> tuple[str, dict]:
+def _open_where(supplier, buyer, q, overdue_only, kind,
+                date_from, date_to, basis) -> tuple[str, dict]:
     """ประกอบเงื่อนไขของหน้าค้างรับ ใช้ร่วมกันทั้งตารางและการ์ดสรุป
 
     ต้องเป็นตัวเดียวกัน ไม่งั้นตัวเลขบนการ์ดกับในตารางจะไม่ตรงกัน
@@ -125,18 +115,15 @@ def _open_where(supplier, buyer, q, overdue_only, kind, date_from, date_to,
     if col and date_from and date_to:
         where += f" AND {col} >= :a AND {col} < :b"
         fp.update(_range(date_from, date_to))
-    if aging in _AGING_SQL:
-        where += f" AND {_AGING_SQL[aging]}"
     return where, fp
 
 
 def open_summary(supplier="", buyer="", q="", overdue_only=False,
-                 kind="ใบสั่งซื้อ", date_from="", date_to="", basis="",
-                 aging="") -> dict:
+                 kind="ใบสั่งซื้อ", date_from="", date_to="", basis="") -> dict:
     """ตัวเลขสรุปของหน้าค้างรับ คิดจากเงื่อนไขเดียวกับตารางที่กำลังแสดงอยู่"""
     eng = warehouse.engine()
     where, fp = _open_where(supplier, buyer, q, overdue_only, kind,
-                            date_from, date_to, basis, aging)
+                            date_from, date_to, basis)
     base = f"FROM fact_po_line WHERE IsOpen = 1 {where}"
 
     tot = warehouse.read(eng, f"""
@@ -152,21 +139,13 @@ def open_summary(supplier="", buyer="", q="", overdue_only=False,
         SELECT SupNam, SupCd, SUM(OpenAmt) Amt, COUNT(DISTINCT PoNo) Docs {base}
         GROUP BY SupCd, SupNam ORDER BY SUM(OpenAmt) DESC LIMIT 1""", fp)
 
-    buckets = []
-    for key, label, cond in AGING:
-        r = warehouse.read(eng, f"""
-            SELECT COUNT(*) Lines, COUNT(DISTINCT PoNo) Docs, SUM(OpenAmt) Amt
-            {base} AND {cond}""", fp)[0]
-        buckets.append({"key": key, "label": label, "lines": r["Lines"],
-                        "docs": r["Docs"], "amt": float(r["Amt"] or 0)})
-
     return {"total": tot, "worst": worst[0] if worst else None,
-            "top_supplier": top[0] if top else None, "aging": buckets}
+            "top_supplier": top[0] if top else None}
 
 
 def open_docs(supplier="", buyer="", q="", overdue_only=False,
               kind="ใบสั่งซื้อ", date_from="", date_to="", basis="",
-              aging="", limit=5000) -> list[dict]:
+              limit=5000) -> list[dict]:
     """ของค้างรับ สรุปเป็นระดับ 'ใบสั่งซื้อ'
 
     นับเฉพาะบรรทัดที่ยังค้างจริง (IsOpen = 1) ดังนั้นมูลค่าและจำนวนรายการ
@@ -178,7 +157,7 @@ def open_docs(supplier="", buyer="", q="", overdue_only=False,
     """
     eng = warehouse.engine()
     where, fp = _open_where(supplier, buyer, q, overdue_only, kind,
-                            date_from, date_to, basis, aging)
+                            date_from, date_to, basis)
     return warehouse.read(eng, f"""
         SELECT PoNo, MIN(DocKind) DocKind, MIN(PoDat) PoDat, MIN(Buyer) Buyer,
                MIN(SupCd) SupCd, MIN(SupNam) SupNam,
@@ -198,6 +177,23 @@ def open_total(kind="ใบสั่งซื้อ") -> dict:
     return warehouse.read(warehouse.engine(), f"""
         SELECT COUNT(*) Lines, SUM(OpenAmt) Amt, COUNT(DISTINCT PoNo) Docs
         FROM fact_po_line WHERE IsOpen = 1 {w}""", fp)[0]
+
+
+def open_bounds(kind="ใบสั่งซื้อ") -> dict:
+    """วันแรกและวันสุดท้ายที่เกี่ยวข้องกับของค้าง
+
+    กำหนดส่งอาจเป็นวันในอนาคต จึงต้องถามข้อมูลจริง ไม่ใช่ใช้วันนี้เป็นขอบบน
+    ไม่งั้นกดจากการ์ดหน้าภาพรวมแล้วของที่ยังไม่ถึงกำหนดจะหายไป
+    """
+    w, fp = ("", {})
+    if kind:
+        w, fp = " AND DocKind = :kind", {"kind": kind}
+    r = warehouse.read(warehouse.engine(), f"""
+        SELECT MIN(PoDat) PoLo, MAX(PoDat) PoHi, MIN(ShipDat) ShipLo, MAX(ShipDat) ShipHi
+        FROM fact_po_line WHERE IsOpen = 1 {w}""", fp)[0]
+    lo = min(x for x in (r["PoLo"], r["ShipLo"]) if x)
+    hi = max(x for x in (r["PoHi"], r["ShipHi"]) if x)
+    return {"lo": str(lo)[:10], "hi": str(hi)[:10]}
 
 
 def suppliers() -> list[dict]:

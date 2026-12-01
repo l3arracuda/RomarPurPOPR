@@ -83,6 +83,7 @@ def index():
 def meta():
     return {
         "range": queries.data_range(),
+        "open_bounds": queries.open_bounds(),
         "suppliers": queries.suppliers(),
         "buyers": queries.buyers(),
         "today": dt.date.today().isoformat(),
@@ -109,9 +110,8 @@ def receipts(date_from: str = Query(...), date_to: str = Query(...),
 @app.get("/api/open")
 def open_po(supplier: str = "", buyer: str = "", q: str = "",
             overdue_only: bool = False, kind: str = "ใบสั่งซื้อ",
-            date_from: str = "", date_to: str = "", basis: str = "",
-            aging: str = ""):
-    args = (supplier, buyer, q, overdue_only, kind, date_from, date_to, basis, aging)
+            date_from: str = "", date_to: str = "", basis: str = ""):
+    args = (supplier, buyer, q, overdue_only, kind, date_from, date_to, basis)
     return {
         "rows": queries.open_docs(*args),
         "total": queries.open_total(kind),
@@ -151,9 +151,8 @@ def export_r1(date_from: str = Query(...), date_to: str = Query(...)):
 
 @app.get("/api/export/r2")
 def export_r2(supplier: str = "", buyer: str = "", kind: str = "ใบสั่งซื้อ",
-              date_from: str = "", date_to: str = "", basis: str = "",
-              aging: str = ""):
-    path = report.r2(None, supplier, buyer, kind, date_from, date_to, basis, aging)
+              date_from: str = "", date_to: str = "", basis: str = ""):
+    path = report.r2(None, supplier, buyer, kind, date_from, date_to, basis)
     return _send(path)
 
 

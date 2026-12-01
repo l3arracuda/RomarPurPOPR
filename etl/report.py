@@ -126,22 +126,14 @@ def r1(date_from: str, date_to: str, out: str | None = None) -> Path:
     return path
 
 
-# ต้องตรงกับ app/queries.OPEN_BASIS และ app/queries.AGING
-# ไม่ import ข้ามมา เพราะ app พึ่ง etl อยู่แล้ว ย้อนกลับจะกลายเป็นวงกลม
+# ต้องตรงกับ app/queries.OPEN_BASIS
 _OPEN_BASIS = {"ship": "ShipDat", "po": "PoDat"}
-_AGING = {
-    "notdue": "(OverdueDays IS NULL OR OverdueDays <= 0)",
-    "d1_7":   "OverdueDays BETWEEN 1 AND 7",
-    "d8_30":  "OverdueDays BETWEEN 8 AND 30",
-    "d31_60": "OverdueDays BETWEEN 31 AND 60",
-    "d60up":  "OverdueDays > 60",
-}
 _BASIS_LABEL = {"ship": "กำหนดส่ง", "po": "วันที่ใบสั่งซื้อ"}
 
 
 def r2(out: str | None = None, supplier: str = "", buyer: str = "",
        kind: str = "ใบสั่งซื้อ", date_from: str = "", date_to: str = "",
-       basis: str = "", aging: str = "") -> Path:
+       basis: str = "") -> Path:
     """R2 — ค้างรับ (Open PO)
 
     basis ว่างไว้ = ไม่กรองวันที่ ได้ยอดค้างทั้งระบบ ณ ปัจจุบัน
@@ -156,9 +148,6 @@ def r2(out: str | None = None, supplier: str = "", buyer: str = "",
     if kind:
         where.append("DocKind = :k")
         params["k"] = kind
-    cond = _AGING.get(aging)
-    if cond:
-        where.append(cond)
     if supplier:
         where.append("SupCd = :s")
         params["s"] = supplier

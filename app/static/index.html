@@ -45,7 +45,6 @@
   <label class="chk" id="openonlywrap"><input type="checkbox" id="onlyopen"> เฉพาะที่ยังค้างรับ</label>
   <label id="basiswrap">ช่วงวันที่นับจาก
     <select id="basis">
-      <option value="">ไม่กรอง (ค้างทั้งระบบ)</option>
       <option value="ship">กำหนดส่ง</option>
       <option value="po">วันที่ใบสั่งซื้อ</option>
     </select></label>
@@ -87,11 +86,8 @@
   <div id="open" class="pane hidden">
     <div class="kpis" id="openkpis"></div>
     <div class="card">
-      <h2>ค้างรับแยกตามอายุ</h2>
-      <p class="muted small">นับจากวันกำหนดส่งถึงวันนี้  คลิกเพื่อกรองเฉพาะช่วงนั้น</p>
-      <div id="openaging"></div>
-    </div>
-    <div class="card"><div id="openmeta" class="muted small"></div>
+      <h2 id="opentitle">ค้างรับ</h2>
+      <div id="openmeta" class="muted small"></div>
       <div class="tablewrap"><table id="tblOpen"></table></div></div>
   </div>
 </main>

@@ -11,7 +11,7 @@ const baht = v => num(v, 2) + " ฿";
 
 let TAB = "overview", SORT = { receipts: null, open: null, po: null }, CACHE = {};
 let LAST_STAMP = 0;
-let AGING = "";   // ช่วงอายุที่เลือกกรองอยู่ในหน้าค้างรับ
+let META = {};
 
 const RCV_COLS = [
   ["วันที่รับ","RcvDat","date"], ["เลขที่ใบรับ","RcvNo"], ["ประเภท","DocTypName"],
@@ -90,7 +90,6 @@ function goTab(tab, from, to, opts = {}) {
   }
   if (opts.overdueOnly !== undefined) $("#overdue").checked = opts.overdueOnly;
   if (opts.basis !== undefined) $("#basis").value = opts.basis;
-  AGING = "";
   if (opts.sort) $("#sort").value = opts.sort;
 
   document.querySelectorAll(".tab").forEach(t => {
@@ -123,10 +122,12 @@ function kpis(s) {
   add("ส่งคืนในช่วง", baht(s.ret.amt), `${int(s.ret.lines)} บรรทัด`,
       "", () => goTab("receipts", from, to));
   // ของค้างรับคิด ณ ปัจจุบันเสมอ ไม่ขึ้นกับช่วงวันที่ จึงไม่ส่งวันที่ไปด้วย
+  // ส่งช่วงวันที่ที่ครอบคลุมของค้างทั้งหมด เพราะหน้าค้างรับกรองวันที่เสมอแล้ว
+  const ob = META.open_bounds || {};
   add("ค้างรับทั้งหมด", baht(s.open.amt), `${int(s.open.lines)} บรรทัด (ณ ปัจจุบัน)`,
-      "", () => goTab("open", null, null, { overdueOnly: false, basis: "" }));
+      "", () => goTab("open", ob.lo, ob.hi, { overdueOnly: false, basis: "ship" }));
   add("ค้างเกินกำหนด", baht(s.open.od_amt), `${int(s.open.od_lines)} บรรทัด`, "bad",
-      () => goTab("open", null, null, { overdueOnly: true, basis: "" }));
+      () => goTab("open", ob.lo, ob.hi, { overdueOnly: true, basis: "ship" }));
   add("ส่งตรงเวลา",
       s.ontime_pct == null ? "—" : (s.ontime_pct * 100).toFixed(1) + "%",
       `จากใบรับ ${int(s.ontime_n)} บรรทัดในช่วง`,
@@ -217,29 +218,24 @@ async function render() {
     tableExpandable($("#tblRcv"), RCV_DOC_COLS, rows, "receipts", drillRcv);
   } else {
     const p = params();
-    const basis = $("#basis").value;
+    const basis = $("#basis").value || "ship";
     p.set("basis", basis);
-    if (!basis) { p.delete("date_from"); p.delete("date_to"); }
     if ($("#overdue").checked) p.set("overdue_only", "true");
     p.set("kind", $("#kind").value);
-    p.set("aging", AGING);
     const res = CACHE.open || (CACHE.open = await fetch("/api/open?" + p).then(r => r.json()));
     const rows = res.rows, total = res.total;
     openKpis(res.summary);
-    openAging(res.summary);
     const amt = rows.reduce((a, r) => a + Number(r.OpenAmt || 0), 0);
     const lines = rows.reduce((a, r) => a + Number(r.OpenLines || 0), 0);
-    const label = { ship: "กำหนดส่ง", po: "วันที่ใบสั่งซื้อ" }[basis];
+    const label = { ship: "กำหนดส่ง", po: "วันที่ใบสั่งซื้อ" }[basis] || "กำหนดส่ง";
+    $("#opentitle").textContent =
+      `ค้างรับ วันที่ ${date($("#dfrom").value)} ถึง ${date($("#dto").value)}`;
     // แสดงยอดทั้งระบบคู่กันเสมอ กันเข้าใจผิดว่าตัวเลขที่กรองคือของค้างทั้งหมด
-    const scope = basis
-      ? `กรองตาม${label} ${$("#dfrom").value} ถึง ${$("#dto").value}`
-        + ` · ทั้งระบบมี ${int(total.Docs)} ใบ ${int(total.Lines)} บรรทัด ${baht(total.Amt)}`
-      : "ยอดค้างทั้งระบบ ณ ปัจจุบัน ไม่กรองช่วงวันที่";
-    const ageLab = (res.summary.aging.find((b) => b.key === AGING) || {}).label;
     $("#openmeta").textContent =
-      `${int(rows.length)} ใบสั่งซื้อ · ${int(lines)} บรรทัดที่ยังค้าง · มูลค่าค้างรวม ${baht(amt)}`
-      + (ageLab ? ` · กรองเฉพาะ ${ageLab}` : "")
-      + ` · ${scope} · แถวแดงคือเกินกำหนดส่ง · คลิกที่เลขที่ PO เพื่อดูรายการและใบรับเข้า`;
+      `นับตาม${label} · ${int(rows.length)} ใบสั่งซื้อ · ${int(lines)} บรรทัดที่ยังค้าง`
+      + ` · มูลค่าค้างรวม ${baht(amt)}`
+      + ` · ทั้งระบบมี ${int(total.Docs)} ใบ ${int(total.Lines)} บรรทัด ${baht(total.Amt)}`
+      + ` · แถวแดงคือเกินกำหนดส่ง · คลิกที่เลขที่ PO เพื่อดูรายการและใบรับเข้า`;
     tableExpandable($("#tblOpen"), OPEN_COLS, rows, "open", drillPo);
   }
 }
@@ -297,12 +293,9 @@ function preset(kind) {
 
 function invalidate() { CACHE = {}; render(); }
 
-/** ล้างช่วงอายุที่เลือกไว้ แล้วโหลดใหม่ ใช้เมื่อผู้ใช้เปลี่ยนตัวกรองอื่น
- *  ถ้าไม่ล้าง ผู้ใช้จะเปลี่ยนตัวกรองแล้วเจอตารางว่างโดยไม่รู้ว่าเพราะอะไร */
-function resetAging() { AGING = ""; invalidate(); }
-
 async function boot() {
   const meta = await fetch("/api/meta").then(r => r.json());
+  META = meta;
   meta.suppliers.forEach(s => {
     const o = el("option", null, `${s.SupNam} (${s.SupCd})`); o.value = s.SupCd;
     $("#supplier").appendChild(o);
@@ -321,21 +314,19 @@ async function boot() {
   });
   document.querySelectorAll(".chip").forEach(c => c.onclick = () => {
     document.querySelectorAll(".chip").forEach(x => x.classList.remove("on"));
-    c.classList.add("on"); preset(c.dataset.preset); resetAging();
+    c.classList.add("on"); preset(c.dataset.preset); invalidate();
   });
   ["dfrom", "dto", "supplier", "buyer", "overdue", "kind", "sort", "onlyopen", "basis"]
-    .forEach(id => $("#" + id).onchange = resetAging);
+    .forEach(id => $("#" + id).onchange = invalidate);
 
-  let timer; $("#q").oninput = () => { clearTimeout(timer); timer = setTimeout(resetAging, 350); };
+  let timer; $("#q").oninput = () => { clearTimeout(timer); timer = setTimeout(invalidate, 350); };
 
   $("#btnExport").onclick = () => {
     const p = params();
     if (TAB === "open" || TAB === "po") {
       p.set("kind", $("#kind").value);
-      const b = TAB === "open" ? $("#basis").value : "";
-      p.set("basis", b);
-      if (TAB === "open") p.set("aging", AGING);
-      if (!b) { p.delete("date_from"); p.delete("date_to"); }
+      if (TAB === "open") p.set("basis", $("#basis").value || "ship");
+      else { p.delete("date_from"); p.delete("date_to"); }
       location.href = "/api/export/r2?" + p; }
     else location.href = "/api/export/r1?" + p;
     toast("กำลังสร้างไฟล์ Excel…");
@@ -363,8 +354,6 @@ boot();
 
 /* ---------- การ์ดสรุปของหน้าค้างรับ ---------- */
 
-const AGE_COLORS = ["#1b7f4b", "#b8912c", "#b4690e", "#c0392b", "#8e1f14"];
-
 function openKpis(sm) {
   const box = $("#openkpis"); box.innerHTML = "";
   const t = sm.total;
@@ -389,25 +378,6 @@ function openKpis(sm) {
       sm.top_supplier
         ? `${String(sm.top_supplier.SupNam || sm.top_supplier.SupCd).slice(0, 30)} · ${int(sm.top_supplier.Docs)} ใบ`
         : "");
-}
-
-function openAging(sm) {
-  const box = $("#openaging"); box.innerHTML = "";
-  const wrap = el("div", "aging");
-  const max = Math.max(1, ...sm.aging.map((b) => b.amt));
-  sm.aging.forEach((b, i) => {
-    const c = el("div", `agecell lv${i}` + (AGING === b.key ? " on" : ""));
-    c.append(el("div", "lb", b.label), el("div", "amt", baht(b.amt)),
-             el("div", "sub", `${int(b.docs)} ใบ · ${int(b.lines)} บรรทัด`));
-    const m = el("div", "meter"), bar = el("i");
-    bar.style.width = (b.amt / max * 100) + "%";
-    bar.style.background = AGE_COLORS[i];
-    m.appendChild(bar); c.appendChild(m);
-    c.title = AGING === b.key ? "คลิกอีกครั้งเพื่อเลิกกรอง" : `กรองเฉพาะ ${b.label}`;
-    c.onclick = () => { AGING = AGING === b.key ? "" : b.key; invalidate(); };
-    wrap.appendChild(c);
-  });
-  box.appendChild(wrap);
 }
 
 /* ---------- หน้าสั่งซื้อ (PO) พร้อม drilldown ใบรับเข้า ---------- */
