@@ -243,6 +243,40 @@ async function render() {
   }
 }
 
+async function download(url) {
+  /* โหลดไฟล์ผ่าน fetch แทนการเปลี่ยน location
+
+     ถ้าใช้ location.href แล้วฝั่งเซิร์ฟเวอร์ตอบ error ผู้ใช้จะถูกพาไปหน้า JSON
+     ดิบ ๆ ซึ่งอ่านไม่รู้เรื่องและต้องกด back กลับมาเอง ทางนี้จับ error ได้
+     แล้วบอกเป็นภาษาคนบนหน้าเดิม
+
+     404 แปลว่าไฟล์ app.js ใหม่กว่าโค้ดฝั่งเซิร์ฟเวอร์ที่กำลังรันอยู่
+     เพราะไฟล์ static อ่านจากดิสก์สด ๆ แต่เส้นทาง API ถูกตรึงไว้ตอนเปิดโปรเซส */
+  toast("กำลังสร้างไฟล์ Excel…", 60000);
+  let res;
+  try {
+    res = await fetch(url);
+  } catch (e) {
+    toast("ติดต่อเซิร์ฟเวอร์ไม่ได้ ลองรีเฟรชหน้าจออีกครั้ง", 8000);
+    return;
+  }
+  if (!res.ok) {
+    toast(res.status === 404
+      ? "เซิร์ฟเวอร์ยังเป็นโค้ดรุ่นเก่า ต้องปิดหน้าต่าง run-server.bat แล้วเปิดใหม่"
+      : `สร้างไฟล์ไม่สำเร็จ (รหัส ${res.status}) แจ้งผู้ดูแลระบบด้วย`, 10000);
+    return;
+  }
+  const cd = res.headers.get("Content-Disposition") || "";
+  const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
+  const blob = await res.blob();
+  const a = el("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = m ? decodeURIComponent(m[1]) : "report.xlsx";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  toast(`ดาวน์โหลดแล้ว ${a.download}`, 5000);
+}
+
 function toast(msg, ms = 3500, onClick) {
   const t = $("#toast"); t.textContent = msg;
   t.classList.toggle("clickable", !!onClick);
@@ -344,8 +378,7 @@ async function boot() {
       // ไฟล์จึงต้องไม่กรองด้วยเหมือนกัน ไม่งั้นตัวเลขในไฟล์จะไม่ตรงกับการ์ด
       ["supplier", "buyer", "q"].forEach(k => p.delete(k));
     }
-    location.href = url + "?" + p;
-    toast("กำลังสร้างไฟล์ Excel…");
+    download(url + "?" + p);
   };
 
   $("#btnSync").onclick = async () => {
